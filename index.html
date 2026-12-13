@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-sfxayk6emAq5d82ZxSFDdBlJaDiyejt83V3oyWwfreI='; style-src 'sha256-q5i6WYBshDACZfY1iREaAGe1PM6WDlnB2op/lRGIdGk='; img-src blob:; connect-src wss://broker.emqx.io:8084; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Chue+rX/28Ry10ZFmcTPDKz3RwdNph+JvIgYkXr5LCQ='; style-src 'sha256-sEWssk5C9RMmNJ6/56ovfbBD/RIBybEJKkqUH+WR6uw='; img-src blob:; media-src blob:; connect-src wss://broker.emqx.io:8084; base-uri 'none'; form-action 'none'">
 <title>临时对话</title><style>*{box-sizing:border-box}
 [hidden]{display:none!important}
 :root{font-family:"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;font-size:15px;line-height:1.65;color:#1b312c;background:#f5f7f4;--green:#164c40;--muted:#65756f;--soft:#e7f2eb}
@@ -73,6 +73,8 @@ textarea{flex:1;min-width:0;font-size:16px;line-height:24px;border:none;backgrou
 .filebar button,.returnbar button{flex:none;color:var(--green);padding:6px 12px;font-size:14px}
 .returnbar{padding:16px 24px;flex-wrap:wrap}
 .attachment img{display:block;max-height:270px;max-width:min(100%,390px);object-fit:contain;border-radius:12px;margin:6px 0}
+.attachment video,.attachment audio{display:block;width:min(100%,440px);max-height:340px;border-radius:12px;margin:8px 0}
+.attachment small{display:block}
 .attachment a,.saveText{font-size:13px;color:var(--green);text-decoration:underline;text-underline-offset:3px}
 .guest footer{text-align:center;font-size:12px;padding:14px 3px max(18px,env(safe-area-inset-bottom))}
 @media(max-width:740px){
@@ -221,7 +223,8 @@ function clock(expires){
 // bounded number of chunks in flight. Failed deliveries never trigger a turn.
 
 const partSize=24576,limit=8*1024*1024;
-const allowed=/\.(png|jpg|jpeg|webp|gif|txt|md|csv|json|log|pdf|docx?|xlsx?|pptx?|cdr|psd|zip|7z|mp3|mp4)$/i;
+const allowed=/\.(png|jpg|jpeg|webp|gif|txt|md|csv|json|log|pdf|docx?|xlsx?|pptx?|cdr|psd|zip|7z|mp3|mp4|m4v|mov|webm)$/i;
+const mediaType=name=>({mp4:'video/mp4',m4v:'video/mp4',mov:'video/quicktime',webm:'video/webm',mp3:'audio/mpeg'})[name.split('.').pop().toLowerCase()];
 const imageType=name=>({png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp'})[name.split('.').pop().toLowerCase()];
 const readable=name=>!!imageType(name)||/\.(txt|md|csv|json|log)$/i.test(name);
 function validName(name){
@@ -245,6 +248,12 @@ function showFile(file,label){
   if(imageType(file.name)){
     const img=new Image();img.alt=file.name;img.src=url;
     img.onload=()=>{$('scroll').scrollTop=$('scroll').scrollHeight};block.append(img);
+  }else if(mediaType(file.name)){
+    const media=document.createElement(mediaType(file.name).startsWith('video/')?'video':'audio');
+    media.controls=true;media.playsInline=true;media.preload='metadata';media.src=url;
+    media.onloadedmetadata=()=>{$('scroll').scrollTop=$('scroll').scrollHeight};
+    media.onerror=()=>{const note=document.createElement('small');note.textContent='浏览器无法播放，请下载原文件。';media.replaceWith(note)};
+    block.append(media);
   }
   const download=document.createElement('a');download.href=url;download.download=file.name;
   download.textContent='下载 '+file.name+' · '+Math.ceil(file.size/1024)+' KB';block.append(download);
@@ -275,7 +284,7 @@ function fileTransfer(link,onFile,progress){
     inc.at=Date.now();inc.parts.set(i,piece);
     progress('接收中 '+Math.floor(100*inc.parts.size/n)+'%');
     if(inc.parts.size===n){
-      const file=new File(Array.from({length:n},(_,j)=>inc.parts.get(j)),name,{type:imageType(name)||'application/octet-stream'});
+      const file=new File(Array.from({length:n},(_,j)=>inc.parts.get(j)),name,{type:imageType(name)||mediaType(name)||'application/octet-stream'});
       inc=null;done.set(id,true);total+=size;onFile(file,id);progress('已收到 '+name);
     }
     ack(id,i);return true;
@@ -357,7 +366,7 @@ function incoming(m){
     pending.update(m.answer,true);pending=null;
   }
   status(busy||pending?'Codex 正在回复':remaining?'已连接':'次数已用完',remaining||busy?'live':'');
-  $('placeholder').textContent='在下方输入消息，回复将在这里显示。';
+  $('placeholder').textContent='点 ＋ 发送图片、视频或文件，单个最大 8 MB。';
   $('input').placeholder=busy||pending?'正在等待回复…':remaining?'输入消息…':'次数已用完';
   controls();
 }
