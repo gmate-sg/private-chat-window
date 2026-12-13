@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-aoyg2tPMzjV5KOyXWcB8CVBc8kbM5v/b4m9XiUNjoQE='; style-src 'sha256-2iwlTO3lVNDd4KeRLcLbpMjX1xK69V3R1kahTXY7njw='; img-src blob:; media-src blob:; connect-src wss://broker.emqx.io:8084; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lk/XAiuMWO69XoN+Jtr5uAZZy0PIcT+UoNI8IdZn4Yg='; style-src 'sha256-2iwlTO3lVNDd4KeRLcLbpMjX1xK69V3R1kahTXY7njw='; img-src blob:; media-src blob:; connect-src wss://broker.emqx.io:8084; base-uri 'none'; form-action 'none'">
 <title>临时对话</title><style>*{box-sizing:border-box}
 [hidden]{display:none!important}
 :root{font-family:"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;font-size:15px;line-height:1.65;color:#1b312c;background:#f5f7f4;--green:#164c40;--muted:#65756f;--soft:#e7f2eb}
@@ -116,7 +116,7 @@ aside footer{padding-top:20px}
 <div class="filebar"><small id="progress" aria-live="polite"></small><button type="button" id="clearFile" hidden>移除</button></div>
 <form id="form"><input type="file" id="file" hidden><button type="button" id="pick" aria-label="添加图片或文件，最大 8 MB" title="图片或文件，最大 8 MB" disabled>＋</button><textarea rows="1" placeholder="等待连接…" maxlength="1500" aria-label="消息" id="input" disabled></textarea>
 <button aria-label="发送" id="send" disabled><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button></form>
-<footer>对方电脑可见对话，AI 自动回复。请勿发送敏感信息或刷新页面。</footer>
+<footer>对方电脑可见对话。刷新可恢复连接，已收到的附件请先下载。</footer>
 </main>
 <script type="module">// MQTT 3.1.1 over TLS. Clean sessions, QoS 0, no retained publishes.
 // Application packets are authenticated separately. The broker is untrusted.
@@ -185,8 +185,8 @@ const ec={name:'ECDH',namedCurve:'P-256'},sub=crypto.subtle;
 const keypair=()=>sub.generateKey(ec,true,['deriveBits']);
 const pub=async key=>b64(new Uint8Array(await sub.exportKey('raw',key.publicKey)));
 const aes=bits=>sub.importKey('raw',bits,'AES-GCM',false,['encrypt','decrypt']);
-// Restore only with the same invitation. No invitation, plaintext private key,
-// chat messages or attachments are written to browser storage.
+// Long-lived storage holds an encrypted pairing key only. A reload can
+// recover the invitation from the same tab's sessionStorage until it expires.
 async function guestKeys(cap,peer,expires){
   const name='chat-resume-'+hex(new Uint8Array(await sub.digest('SHA-256',cap)));
   const wrappingKey=await aes(await sub.digest('SHA-256',cat(utf('resume-v1'),cap)));
@@ -263,7 +263,7 @@ async function channel({host,cap,pair,peer,onData,onStatus}){
     const data=await sub.encrypt({name:'AES-GCM',iv,additionalData:utf(output)},k,utf(JSON.stringify(obj)));
     return !closed&&link.send(output,cat([hello?1:0],iv,new Uint8Array(data)));
   }
-  return {send,join:()=>send({kind:'join',pub:own},true),reconnect:link.reconnect,close(){closed=true;link.close()}};
+  return {send,join:()=>send({kind:'join',pub:own,fileVersion:2},true),reconnect:link.reconnect,close(){closed=true;link.close()}};
 }
 const $=id=>document.getElementById(id);
 function status(label,state=''){
@@ -294,7 +294,7 @@ function clock(expires){
 // Each chunk runs inside the authenticated channel. Acknowledgements permit a
 // bounded number of chunks in flight. Failed deliveries never trigger a turn.
 
-const partSize=24576,limit=8*1024*1024;
+const defaultPart=24576,limit=8*1024*1024;
 const allowed=/\.(png|jpg|jpeg|webp|gif|txt|md|csv|json|log|pdf|docx?|xlsx?|pptx?|cdr|psd|zip|7z|mp3|mp4|m4v|mov|webm)$/i;
 const mediaType=name=>({mp4:'video/mp4',m4v:'video/mp4',mov:'video/quicktime',webm:'video/webm',mp3:'audio/mpeg'})[name.split('.').pop().toLowerCase()];
 const imageType=name=>({png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp'})[name.split('.').pop().toLowerCase()];
@@ -332,51 +332,77 @@ function showFile(file,label){
   $('messages').append(block);$('scroll').scrollTop=$('scroll').scrollHeight;
 }
 function fileTransfer(link,onFile,progress){
-  let closed=false,out=null,inc=null,total=0;
+  let closed=false,out=null,inc=null,total=0,smallChunks=false;
   const done=new Map();
-  const ack=(id,i)=>link.send({kind:'ack',id,i});
+  const ack=(id,i)=>link.send({kind:'ack',id,i,complete:done.has(id)});
   function receive(m){
+    if(m.kind==='join'||m.kind==='state')smallChunks=m.fileVersion===2;
+    if(m.kind==='fileFull'){if(out&&m.id===out.id)out.full=true;return true}
     if(m.kind==='ack'){
-      if(out&&m.id===out.id&&out.flight.delete(m.i)){out.count++;progress('发送中 '+Math.floor(100*out.count/out.n)+'%')}
+      if(out&&m.id===out.id&&out.flight.delete(m.i)){
+        const now=Date.now();
+        if(typeof m.complete==='boolean')out.trackComplete=true;
+        out.count++;out.lastAck=now;
+        if(m.complete===true){out.count=out.n;out.verified=true;out.flight.clear()}
+        progress('发送中 '+Math.floor(100*out.count/out.n)+'%');
+      }
       return true;
     }
     if(m.kind!=='chunk')return false;
     const {id,i,n,name,size,data}=m;
+    const partSize=m.block===8192?8192:defaultPart;
     if(closed||typeof id!=='string'||!/^[0-9a-f]{32}$/.test(id)||!Number.isInteger(i)||i<0||i>=n||
       !validName(name)||!Number.isInteger(size)||size<1||size>limit||n!==Math.ceil(size/partSize)||
       typeof data!=='string'||data.length>32768)return true;
     if(done.has(id)){ack(id,i);return true}
-    if(!inc||Date.now()-inc.at>60000){
-      if(total+size>64*1024*1024||done.size>=40)return true;
+    // Hold acknowledged chunks across a long network outage. A new transfer
+    // supersedes the abandoned one, never discard bytes of the same ID.
+    if(!inc||inc.id!==id&&(i===0||Date.now()-inc.at>30000)){
+      if(total+size>64*1024*1024||done.size>=40){
+        link.send({kind:'fileFull',id});return true;
+      }
       inc={id,n,size,name,parts:new Map(),at:Date.now()};
     }
-    if(id!==inc.id||size!==inc.size||name!==inc.name)return true;
+    if(id!==inc.id||size!==inc.size||name!==inc.name||n!==inc.n)return true;
     const piece=bytes(data);
     if(piece.length!==Math.min(partSize,size-i*partSize))return true;
     inc.at=Date.now();inc.parts.set(i,piece);
     progress('接收中 '+Math.floor(100*inc.parts.size/n)+'%');
     if(inc.parts.size===n){
       const file=new File(Array.from({length:n},(_,j)=>inc.parts.get(j)),name,{type:imageType(name)||mediaType(name)||'application/octet-stream'});
-      inc=null;done.set(id,true);total+=size;onFile(file,id);progress('已收到 '+name);
+      onFile(file,id);inc=null;done.set(id,true);total+=size;progress('已收到 '+name);
     }
     ack(id,i);return true;
   }
   async function upload(file){
     checkFile(file);
     if(out||closed)throw Error('请等待当前传输完成');
+    const partSize=smallChunks?8192:defaultPart;
     const id=hex(random(16)),n=Math.ceil(file.size/partSize);
-    const job=out={id,n,count:0,flight:new Map()};let next=0;
+    const job=out={id,n,count:0,flight:new Map(),lastAck:Date.now(),trackComplete:false,verified:false};
+    let next=0,restarts=0,windowSize=smallChunks?8:3;
     const start=Date.now();progress('准备发送…');
     try{
-      while(!closed&&job.count<n){
-        if(Date.now()-start>150000)throw Error('文件传输超时，请重新发送');
-        while(next<n&&job.flight.size<8)job.flight.set(next++,0);
+      while(!closed){
+        if(job.full)throw Error('对方本次会话的文件接收容量已满');
+        if(job.count===n){
+          if(!job.trackComplete||job.verified)break;
+          // A reload can lose the receiving buffer after some packets were
+          // acknowledged. Resend with the same ID so existing chunks deduplicate.
+          if(++restarts>2)throw Error('接收端未确认完整文件');
+          job.count=next=0;job.flight.clear();
+        }
+        if(Date.now()-job.lastAck>180000||Date.now()-start>900000)throw Error('传输暂停过久，请重试');
+        if(Date.now()-job.lastAck>9000)progress('正在重传 · '+job.count+'/'+n);
+        while(next<n&&job.flight.size<windowSize)job.flight.set(next++,0);
         for(const [i,at] of job.flight){
-          if(closed||Date.now()-at<3000)continue;
+          if(closed||Date.now()-at<4500)continue;
+          if(at)windowSize=smallChunks?5:2;
           const data=b64(new Uint8Array(await file.slice(i*partSize,(i+1)*partSize).arrayBuffer()));
           if(!job.flight.has(i))continue;
           job.flight.set(i,Date.now());
-          await link.send({kind:'chunk',id,i,n,name:file.name,size:file.size,data});
+          await link.send({kind:'chunk',id,i,n,name:file.name,size:file.size,data,block:partSize});
+          await delay(20);
         }
         await delay(45);
       }
@@ -388,7 +414,23 @@ function fileTransfer(link,onFile,progress){
 }
 
 
-let identity,retryAt=0,connected=false;
+let identity,retryAt=0,connected=false,resumeKey='';
+const tabSlot='temporary-chat:'+location.pathname;
+// The private invitation stays in the current tab only. Never write it to
+// localStorage, the document URL, the repository, or the messaging service.
+function forgetTab(){
+  try{sessionStorage.removeItem(tabSlot)}catch{}
+}
+function restoreTab(){
+  try{
+    const data=JSON.parse(sessionStorage.getItem(tabSlot)||'null');
+    if(data?.until>Date.now()&&data.until===Number(data.code.split('.')[2]))return data.code;
+  }catch{}
+  forgetTab();return '';
+}
+function rememberTab(){
+  try{sessionStorage.setItem(tabSlot,JSON.stringify({code:resumeKey,until:expires}))}catch{}
+}
 $('retry').onclick=()=>{if(!ended&&client){retryAt=Date.now();client.reconnect();status('正在重连')}};
 
 let transfer,chosen=null,uploading=false;
@@ -427,6 +469,7 @@ function controls(){
   $('timer').textContent=expires&&!ended?clock(expires):'';
 }
 function finish(reason){
+  forgetTab();resumeKey='';
   identity?.clear();$('retry').hidden=true;
   ended=true;transfer?.close();client?.close();controls();status(reason,'bad');$('timer').textContent='';
   $('placeholder').textContent=reason;$('input').placeholder=reason;
@@ -447,6 +490,7 @@ function incoming(m){
   if(transfer?.receive(m))return;
   if(m.kind==='end')return finish('电脑端已结束会话');
   if(m.kind!=='state'||m.expires!==expires)return;
+  if(!paired)rememberTab();
   paired=true;online=true;last=Date.now();remaining=m.left;busy=m.busy;available=m.available===true;
   $('retry').hidden=true;
   if(pending&&pending.mid===m.mid&&typeof m.answer==='string'){
@@ -469,7 +513,7 @@ function requestInvite(reason=''){
 }
 async function init(manual){
   controls();
-  const hash=manual??(location.hash.slice(1)||document.querySelector('meta[name=invite]')?.content||'');
+  const hash=manual??(location.hash.slice(1)||document.querySelector('meta[name=invite]')?.content||restoreTab());
   if(location.hash)history.replaceState(null,'',location.pathname);
   const [cap,peer,end,extra]=hash.split('.');
   if(extra!==undefined||!/^[\w-]{43}$/.test(cap)||!/^[\w-]{87}$/.test(peer)||!/^\d{13}$/.test(end))return requestInvite(hash||manual!==undefined?'邀请不完整，请重新复制。':'');
@@ -477,8 +521,13 @@ async function init(manual){
   if(!crypto.subtle)return requestInvite('请解压文件并使用新版 Edge 或 Chrome 打开。');
   $('entry').hidden=true;$('empty').hidden=false;status('正在连接');
   expires=Number(end);
+  resumeKey=hash;
   identity=await guestKeys(bytes(cap),peer,expires);
-  if(!identity)return finish('此邀请已在其他标签页打开。请回原窗口，或关闭原窗口后重新加入。');
+  if(!identity){
+    await new Promise(resolve=>setTimeout(resolve,700));
+    identity=await guestKeys(bytes(cap),peer,expires);
+    if(!identity)return finish('此邀请已在其他标签页打开。请回原窗口，或关闭原窗口后重新加入。');
+  }
   const pair=identity.pair;
   client=await channel({host:false,cap:bytes(cap),peer,pair,onData:incoming,onStatus:yes=>{
     connected=yes;online=false;controls();
