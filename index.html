@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-sfxayk6emAq5d82ZxSFDdBlJaDiyejt83V3oyWwfreI='; style-src 'sha256-q5i6WYBshDACZfY1iREaAGe1PM6WDlnB2op/lRGIdGk='; img-src blob:; connect-src wss://broker.emqx.io:8084; base-uri 'none'; form-action 'none'">
+<title>临时对话</title><style>*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{font-family:"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;font-size:15px;line-height:1.65;color:#1b312c;background:#f5f7f4;--green:#164c40;--muted:#65756f;--soft:#e7f2eb}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column}
+header,.brand,.tags,.meta,.stats,form{display:flex;align-items:center}
+header{justify-content:space-between;gap:10px;padding:22px clamp(20px,5vw,76px);flex:none}
+.brand{font-size:18px;letter-spacing:.3px;font-weight:650;gap:11px;white-space:nowrap}
+small,.meta,footer,#status{font-size:13px;color:var(--muted);font-weight:400}
+#status{display:flex;align-items:center;gap:8px;line-height:1.45}
+#status:before{content:"";width:7px;height:7px;border-radius:50%;background:#9aa7a1;flex:none}
+#status[data-state=live]{color:#126449}
+#status[data-state=live]:before{background:#289b70;box-shadow:0 0 0 4px #289b7014}
+#status[data-state=bad]{color:#995237}
+h1,h2{font-size:clamp(22px,2.6vw,28px);letter-spacing:-.6px;margin:6px 0 12px;line-height:1.45}
+h2{font-size:21px}
+p{color:var(--muted);margin:6px 0;line-height:1.8;font-size:14px}
+.host main{width:min(1140px,92%);margin:2vh auto 6vh;display:grid;grid-template-columns:minmax(320px,36%) 1fr;gap:24px;min-height:0;flex:1}
+aside,.host .chat{border-radius:26px;background:#fff;min-height:0;min-width:0;overflow:auto}
+aside{padding:clamp(24px,3.2vw,42px);display:flex;flex-direction:column}
+.eyebrow{color:#29705c;font-weight:600;letter-spacing:1px}
+.model{font-size:14px;font-weight:600;color:#265b4c;margin:0 0 8px}
+.modes{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;padding:0 4px 10px;color:var(--muted)}
+#mode{padding:7px 12px;font-size:13px;color:var(--green)}
+#mode[aria-pressed=true]{color:white;background:var(--green)}
+label{font-size:14px;font-weight:600;display:block;margin:26px 0 9px}
+button,input,textarea{font:inherit;color:inherit}
+input{padding:12px;background:#f4f7f4;display:block;width:100%;border:none;border-radius:11px;font-size:14px}
+button{border:0;border-radius:13px;cursor:pointer;background:var(--soft);font-weight:600;transition:background .15s,transform .15s}
+button:hover:not(:disabled){filter:brightness(.95)}
+button:active:not(:disabled){transform:scale(.98)}
+button:disabled{opacity:.48;cursor:default}
+:focus-visible{outline:2px solid #4a927e;outline-offset:3px}
+.quiet{font-size:13px;padding:8px 0;color:#29705c;background:transparent}
+.primary,.danger{display:block;width:100%;padding:13px 0;margin:20px 0 15px}
+.primary,#send{color:white;background:var(--green)}
+.danger{color:#a13c32;background:#fbece9}
+.tags,.stats{gap:8px;flex-wrap:wrap}
+.tags span,.stats div{background:var(--soft);color:#265b4c;border-radius:10px;padding:5px 10px;font-size:12px}
+.stats div{flex:1;padding:12px 16px;margin-top:10px}
+strong{display:block;font-size:20px;font-weight:600}
+.stats,.meta{font-variant-numeric:tabular-nums}
+aside footer{margin-top:auto;padding-top:32px}
+.chat{display:flex;flex-direction:column;overflow:hidden}
+.scroll{overflow-y:auto;min-height:0;flex:1;padding:24px clamp(18px,3vw,44px);overscroll-behavior:contain}
+#empty{display:flex;height:100%;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+#empty svg{margin-bottom:14px;flex:none}
+#empty p{margin:0}
+article{margin:0 0 26px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;line-height:1.78}
+article b{display:block;color:var(--green);font-size:13px;margin-bottom:5px}
+.user{text-align:right}
+.user div{display:inline-block;max-width:88%;text-align:left;padding:10px 17px;background:#e0f0e5;border-radius:19px 19px 4px 19px}
+.user b{display:none}
+.guest{background:#fafbf9}
+.guest header{width:min(100%,1060px);margin:0 auto;padding:22px 26px}
+.guest main{width:min(100%,820px);margin:0 auto;min-height:0;flex:1;padding:0 22px}
+.meta{justify-content:center;gap:14px;min-height:30px}
+.guest .scroll{padding:18px 6px}
+form{background:#fff;align-items:flex-end;gap:12px;border-radius:24px;padding:11px;box-shadow:0 5px 28px #234b4010,0 0 0 1px #dce4dd}
+form:focus-within{box-shadow:0 0 0 2px #88b29e}
+textarea{flex:1;min-width:0;font-size:16px;line-height:24px;border:none;background:none;resize:none;padding:8px;outline:none!important;max-height:140px}
+#send{display:grid;place-items:center;width:40px;height:40px;border-radius:50%}
+#pick{background:#eff5f0;font-size:23px;font-weight:400;color:var(--green);width:40px;height:40px;border-radius:50%;flex:none}
+.filebar,.returnbar{display:flex;gap:10px;align-items:center;overflow-wrap:anywhere;justify-content:space-between}
+.filebar:not(:empty){padding:0 4px}
+.filebar small:not(:empty){padding-bottom:10px}
+.filebar button,.returnbar button{flex:none;color:var(--green);padding:6px 12px;font-size:14px}
+.returnbar{padding:16px 24px;flex-wrap:wrap}
+.attachment img{display:block;max-height:270px;max-width:min(100%,390px);object-fit:contain;border-radius:12px;margin:6px 0}
+.attachment a,.saveText{font-size:13px;color:var(--green);text-decoration:underline;text-underline-offset:3px}
+.guest footer{text-align:center;font-size:12px;padding:14px 3px max(18px,env(safe-area-inset-bottom))}
+@media(max-width:740px){
+header,.guest header{padding:16px}
+.guest main{padding:0 15px}
+.brand{font-size:16px;gap:7px}
+#status{font-size:12px}
+.host{height:auto;min-height:100dvh}
+.host main{display:flex;flex-direction:column;margin-top:6px;gap:14px}
+.host .chat{height:55dvh}
+aside{padding:22px}
+aside footer{padding-top:20px}
+.guest footer{font-size:11px}
+}
+</style>
+</head>
+<body class="guest">
+<header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#164c40"/><g stroke="#effbe2" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 11 5 5-5 5m8 0h7"/><path d="M20 7v6m-3-3h6" stroke="#c6ef92"/></g></svg>临时对话</div><span id="status">正在连接</span></header>
+<main class="chat">
+<div class="meta"><span id="count">单人会话</span><span id="timer"></span></div>
+<div class="scroll" id="scroll">
+<div id="empty"><svg width="60" height="60" viewBox="0 0 60 60" fill="none" aria-hidden="true"><rect x="4" y="4" width="52" height="52" rx="19" fill="#dceee5" transform="rotate(-8 30 30)"/><path d="M19 19h22a4 4 0 014 4v13a4 4 0 01-4 4H28l-8 5v-5h-1a4 4 0 01-4-4V23a4 4 0 014-4Z" fill="#fff" stroke="#245a4d" stroke-width="2.3"/><path d="M23 27h14m-14 6h8" stroke="#245a4d" stroke-linecap="round" stroke-width="2.3"/></svg><h1>和 Codex 聊一聊</h1><p id="placeholder">正在验证你的邀请。</p></div>
+<div id="messages" aria-live="polite"></div>
+</div>
+<div class="modes"><span>GPT-6.3 Astra</span><button id="mode" type="button" aria-pressed="false" disabled>持续模式 · 1 次</button></div>
+<div class="filebar"><small id="progress" aria-live="polite"></small><button type="button" id="clearFile" hidden>移除</button></div>
+<form id="form"><input type="file" id="file" hidden><button type="button" id="pick" aria-label="添加图片或文件，最大 8 MB" title="图片或文件，最大 8 MB" disabled>＋</button><textarea rows="1" placeholder="等待连接…" maxlength="1500" aria-label="消息" id="input" disabled></textarea>
+<button aria-label="发送" id="send" disabled><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button></form>
+<footer>对方电脑可见对话，AI 自动回复。请勿发送敏感信息或刷新页面。</footer>
+</main>
+<script type="module">// MQTT 3.1.1 over TLS. Clean sessions, QoS 0, no retained publishes.
+// Application packets are authenticated separately. The broker is untrusted.
+const enc=new TextEncoder(),dec=new TextDecoder(),utf=s=>enc.encode(s);
+const random=n=>crypto.getRandomValues(new Uint8Array(n));
+const hex=a=>Array.from(a,v=>v.toString(16).padStart(2,'0')).join('');
+const b64=a=>btoa(String.fromCharCode(...a)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+const bytes=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
+const cat=(...parts)=>{const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let offset=0;for(const p of parts){out.set(p,offset);offset+=p.length}return out};
+const field=s=>{const v=utf(s);return cat([v.length>>8,v.length&255],v)};
+function packet(head,...parts){
+  const data=cat(...parts),h=[head];let n=data.length;
+  do{let digit=n%128;n=Math.floor(n/128);h.push(digit+(n?128:0))}while(n);
+  return cat(h,data);
+}
+function broker(topic,incoming,online){
+  let running=true,ws,retry,pulse,deadline,ready=false;
+  function connect(){
+    const s=ws=new WebSocket('wss://broker.emqx.io:8084/mqtt','mqtt');
+    s.binaryType='arraybuffer';
+    deadline=setTimeout(()=>s.close(),14000);
+    s.onopen=()=>s.send(packet(16,field('MQTT'),[4,2,0,45],field('pc'+hex(random(10)))));
+    s.onmessage=e=>{
+      const b=new Uint8Array(e.data);
+      if(!running||b.length>48000)return;
+      if(b[0]===32){
+        if(b[3]!==0)return s.close();
+        s.send(packet(130,[0,1],field(topic),[0]));
+      }else if(b[0]===144&&b[4]===0&&!ready){
+        clearTimeout(deadline);ready=true;
+        pulse=setInterval(()=>{if(s.readyState===1)s.send(packet(192))},18000);
+        online(true);
+      }else if(b[0]===48&&ready){
+        let at=1;while(at<5&&(b[at++]&128)){}
+        const size=b[at++]*256+b[at++];
+        if(dec.decode(b.subarray(at,at+size))===topic)incoming(b.slice(at+size));
+      }
+    };
+    s.onclose=()=>{
+      ready=false;clearInterval(pulse);clearTimeout(deadline);
+      if(running){online(false);retry=setTimeout(connect,3500)}
+    };
+  }
+  connect();
+  return {
+    send(to,data){if(!ready||ws.readyState!==1)return false;ws.send(packet(48,field(to),data));return true},
+    close(){running=false;clearTimeout(retry);clearTimeout(deadline);clearInterval(pulse);ws.close()}
+  };
+}
+const ec={name:'ECDH',namedCurve:'P-256'},sub=crypto.subtle;
+const keypair=()=>sub.generateKey(ec,true,['deriveBits']);
+const pub=async key=>b64(new Uint8Array(await sub.exportKey('raw',key.publicKey)));
+const aes=bits=>sub.importKey('raw',bits,'AES-GCM',false,['encrypt','decrypt']);
+async function session(pair,remote,cap){
+  const key=await sub.importKey('raw',bytes(remote),ec,false,[]);
+  const bits=await sub.deriveBits({name:'ECDH',public:key},pair.privateKey,256);
+  return aes(await sub.digest('SHA-256',cat(utf('window-1'),cap,new Uint8Array(bits))));
+}
+async function channel({host,cap,pair,peer,onData,onStatus}){
+  const own=await pub(pair),join=await aes(cap);
+  const topic='w1/'+hex(new Uint8Array(await sub.digest('SHA-256',cap)));
+  const input=topic+(host?'/q':'/a'),output=topic+(host?'/a':'/q');
+  let key=host?null:await session(pair,peer,cap),guest='',closed=false,queue=Promise.resolve(),queued=0;
+  const link=broker(input,data=>{
+    if(queued>=16||data.length<30||closed)return;
+    queued++;
+    queue=queue.then(async()=>{
+      const hello=data[0]===1;
+      if(hello&&!host)return;
+      const k=hello?join:key;if(!k)return;
+      const clear=await sub.decrypt({name:'AES-GCM',iv:data.slice(1,13),additionalData:utf(input)},k,data.slice(13));
+      const msg=JSON.parse(dec.decode(clear));
+      if(closed||!msg||typeof msg!=='object')return;
+      if(hello){
+        if(msg.kind!=='join'||typeof msg.pub!=='string'||msg.pub.length!==87)return;
+        if(guest&&guest!==msg.pub)return;
+        if(!guest){key=await session(pair,msg.pub,cap);guest=msg.pub}
+      }else if(msg.kind==='join')return;
+      if(!closed)onData(msg);
+    }).catch(()=>{}).finally(()=>queued--);
+  },onStatus);
+  async function send(obj,hello=false){
+    const k=hello?join:key;if(closed||!k)return false;
+    const iv=random(12);
+    const data=await sub.encrypt({name:'AES-GCM',iv,additionalData:utf(output)},k,utf(JSON.stringify(obj)));
+    return !closed&&link.send(output,cat([hello?1:0],iv,new Uint8Array(data)));
+  }
+  return {send,join:()=>send({kind:'join',pub:own},true),close(){closed=true;link.close()}};
+}
+const $=id=>document.getElementById(id);
+function status(label,state=''){
+  $('status').textContent=label;$('status').dataset.state=state;
+}
+function addMessage(who,text){
+  $('empty').hidden=true;
+  const el=document.createElement('article');el.className=who;
+  const name=document.createElement('b');name.textContent=who==='user'?'访客':'Codex';
+  const content=document.createElement('div');content.textContent=text;
+  el.append(name,content);$('messages').append(el);
+  $('scroll').scrollTop=$('scroll').scrollHeight;
+  return (updated,save=false)=>{
+    content.textContent=updated;
+    if(save){
+      const a=document.createElement('a');a.className='saveText';a.textContent='下载回复 TXT';a.download='Codex回复.txt';
+      a.onclick=()=>{const url=URL.createObjectURL(new Blob([updated],{type:'text/plain;charset=utf-8'}));a.href=url;setTimeout(()=>URL.revokeObjectURL(url),30000)};
+      a.href='#';el.append(a);
+    }
+    $('scroll').scrollTop=$('scroll').scrollHeight;
+  };
+}
+function clock(expires){
+  const left=Math.max(0,Math.ceil((expires-Date.now())/1000));
+  return Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
+}
+
+// Each chunk runs inside the authenticated channel. Acknowledgements permit a
+// bounded number of chunks in flight. Failed deliveries never trigger a turn.
+
+const partSize=24576,limit=8*1024*1024;
+const allowed=/\.(png|jpg|jpeg|webp|gif|txt|md|csv|json|log|pdf|docx?|xlsx?|pptx?|cdr|psd|zip|7z|mp3|mp4)$/i;
+const imageType=name=>({png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp'})[name.split('.').pop().toLowerCase()];
+const readable=name=>!!imageType(name)||/\.(txt|md|csv|json|log)$/i.test(name);
+function validName(name){
+  return typeof name==='string'&&name.length<=160&&allowed.test(name)&&!/[\\/:*?"<>|\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(name);
+}
+function checkFile(file){
+  if(!file||!validName(file.name))throw Error('请选常见图片、文档、音视频或压缩包');
+  if(!file.size||file.size>limit)throw Error('文件不能为空，单个文件最大 8 MB');
+}
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const references=new Set();
+function clearFiles(){
+  for(const url of references)URL.revokeObjectURL(url);
+  references.clear();
+}
+function showFile(file,label){
+  $('empty').hidden=true;
+  const url=URL.createObjectURL(file);references.add(url);
+  const block=document.createElement('article');block.className='attachment';
+  const title=document.createElement('b');title.textContent=label;block.append(title);
+  if(imageType(file.name)){
+    const img=new Image();img.alt=file.name;img.src=url;
+    img.onload=()=>{$('scroll').scrollTop=$('scroll').scrollHeight};block.append(img);
+  }
+  const download=document.createElement('a');download.href=url;download.download=file.name;
+  download.textContent='下载 '+file.name+' · '+Math.ceil(file.size/1024)+' KB';block.append(download);
+  $('messages').append(block);$('scroll').scrollTop=$('scroll').scrollHeight;
+}
+function fileTransfer(link,onFile,progress){
+  let closed=false,out=null,inc=null,total=0;
+  const done=new Map();
+  const ack=(id,i)=>link.send({kind:'ack',id,i});
+  function receive(m){
+    if(m.kind==='ack'){
+      if(out&&m.id===out.id&&out.flight.delete(m.i)){out.count++;progress('发送中 '+Math.floor(100*out.count/out.n)+'%')}
+      return true;
+    }
+    if(m.kind!=='chunk')return false;
+    const {id,i,n,name,size,data}=m;
+    if(closed||typeof id!=='string'||!/^[0-9a-f]{32}$/.test(id)||!Number.isInteger(i)||i<0||i>=n||
+      !validName(name)||!Number.isInteger(size)||size<1||size>limit||n!==Math.ceil(size/partSize)||
+      typeof data!=='string'||data.length>32768)return true;
+    if(done.has(id)){ack(id,i);return true}
+    if(!inc||Date.now()-inc.at>60000){
+      if(total+size>64*1024*1024||done.size>=40)return true;
+      inc={id,n,size,name,parts:new Map(),at:Date.now()};
+    }
+    if(id!==inc.id||size!==inc.size||name!==inc.name)return true;
+    const piece=bytes(data);
+    if(piece.length!==Math.min(partSize,size-i*partSize))return true;
+    inc.at=Date.now();inc.parts.set(i,piece);
+    progress('接收中 '+Math.floor(100*inc.parts.size/n)+'%');
+    if(inc.parts.size===n){
+      const file=new File(Array.from({length:n},(_,j)=>inc.parts.get(j)),name,{type:imageType(name)||'application/octet-stream'});
+      inc=null;done.set(id,true);total+=size;onFile(file,id);progress('已收到 '+name);
+    }
+    ack(id,i);return true;
+  }
+  async function upload(file){
+    checkFile(file);
+    if(out||closed)throw Error('请等待当前传输完成');
+    const id=hex(random(16)),n=Math.ceil(file.size/partSize);
+    const job=out={id,n,count:0,flight:new Map()};let next=0;
+    const start=Date.now();progress('准备发送…');
+    try{
+      while(!closed&&job.count<n){
+        if(Date.now()-start>150000)throw Error('文件传输超时，请重新发送');
+        while(next<n&&job.flight.size<8)job.flight.set(next++,0);
+        for(const [i,at] of job.flight){
+          if(closed||Date.now()-at<3000)continue;
+          const data=b64(new Uint8Array(await file.slice(i*partSize,(i+1)*partSize).arrayBuffer()));
+          if(!job.flight.has(i))continue;
+          job.flight.set(i,Date.now());
+          await link.send({kind:'chunk',id,i,n,name:file.name,size:file.size,data});
+        }
+        await delay(45);
+      }
+      if(closed)throw Error('已结束');
+      progress('发送成功');return id;
+    }finally{out=null}
+  }
+  return {upload,receive,close(){closed=true;inc=null;done.clear()}};
+}
+
+
+
+let transfer,chosen=null,uploading=false;
+function selectFile(file){
+  if(uploading||ended||!paired||pending)return;
+  try{
+    if(file)checkFile(file);
+    chosen=file||null;
+    $('progress').textContent=chosen?chosen.name+(readable(chosen.name)?' · 可交给 AI 处理':' · 仅传文件，AI 无法读取正文'):'';
+  }catch(e){chosen=null;$('progress').textContent=e.message}
+  $('clearFile').hidden=!chosen;controls();
+}
+$('pick').onclick=()=>$('file').click();
+$('file').onchange=e=>{selectFile(e.target.files[0]);e.target.value=''};
+$('clearFile').onclick=()=>selectFile(null);
+document.addEventListener('paste',e=>{if(e.clipboardData.files.length){e.preventDefault();selectFile(e.clipboardData.files[0])}});
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('drop',e=>{e.preventDefault();selectFile(e.dataTransfer.files[0])});
+let client,expires,remaining=0,online=false,paired=false,ended=false,pending=null,last=0,lastPing=0,busy=false,available=false,persistent=false;
+$('mode').onclick=()=>{persistent=!persistent;controls()};
+function controls(){
+  const allowed=online&&paired&&!pending&&!busy&&remaining>0&&!ended&&!uploading;
+  $('pick').disabled=!allowed;
+  $('input').disabled=!allowed;$('send').disabled=!allowed||!($('input').value.trim()||chosen);
+  if(!available)persistent=false;
+  $('mode').disabled=!available||!allowed;
+  $('mode').setAttribute('aria-pressed',String(persistent));
+  $('mode').textContent=pending?.persistent?'持续模式处理中…':persistent?'✓ 本条使用持续模式':paired&&!available?'持续模式已用完':'持续模式 · 1 次';
+  $('count').textContent=paired?'剩余 '+remaining+' 次':'单人会话';
+  $('timer').textContent=expires&&!ended?clock(expires):'';
+}
+function finish(reason){
+  ended=true;transfer?.close();client?.close();controls();status(reason,'bad');$('timer').textContent='';
+  $('placeholder').textContent=reason;$('input').placeholder=reason;
+  if(pending)pending.update('会话已中断');
+}
+function sendPending(){
+  if(!pending)return;
+  pending.at=Date.now();
+  client.send({kind:'question',text:pending.text,mid:pending.mid,persistent:pending.persistent,fid:pending.fid});
+}
+function incoming(m){
+  if(ended)return;
+  if(transfer?.receive(m))return;
+  if(m.kind==='end')return finish('电脑端已结束会话');
+  if(m.kind!=='state'||m.expires!==expires)return;
+  paired=true;online=true;last=Date.now();remaining=m.left;busy=m.busy;available=m.available===true;
+  if(pending&&pending.mid===m.mid&&typeof m.answer==='string'){
+    pending.update(m.answer,true);pending=null;
+  }
+  status(busy||pending?'Codex 正在回复':remaining?'已连接':'次数已用完',remaining||busy?'live':'');
+  $('placeholder').textContent='在下方输入消息，回复将在这里显示。';
+  $('input').placeholder=busy||pending?'正在等待回复…':remaining?'输入消息…':'次数已用完';
+  controls();
+}
+async function init(){
+  controls();
+  const hash=location.hash.slice(1)||document.querySelector('meta[name=invite]')?.content||'';
+  if(location.hash)history.replaceState(null,'',location.pathname);
+  const [cap,peer,end]=hash.split('.');
+  if(!/^[\w-]{43}$/.test(cap)||!/^[\w-]{87}$/.test(peer)||!/^\d{13}$/.test(end))return finish('请通过完整的临时邀请链接进入');
+  expires=Number(end);
+  if(expires<=Date.now())return finish('邀请已过期');
+  const pair=await keypair();
+  client=await channel({host:false,cap:bytes(cap),peer,pair,onData:incoming,onStatus:yes=>{
+    online=yes;controls();
+    if(!yes)return status('网络中断，正在重连');
+    status('正在确认邀请');lastPing=Date.now();client.join();
+  }});
+  transfer=fileTransfer(client,file=>showFile(file,'电脑端回传'),label=>$('progress').textContent=label);
+  const started=Date.now();
+  const timer=setInterval(()=>{
+    if(ended)return clearInterval(timer);
+    const now=Date.now();
+    if(now>=expires)return finish('会话已过期');
+    if(!paired&&now-started>35000)return finish('未能加入，邀请可能已使用或电脑离线');
+    if(paired&&now-last>36000){online=false;status('电脑端未响应，正在重连')}
+    if(paired&&now-last>130000)return finish('电脑端连接已中断');
+    if(now-lastPing>(paired?10000:3500)){
+      lastPing=now;
+      if(!paired)client.join();else client.send({kind:'ping'});
+    }
+    if(pending&&now-pending.at>7000)sendPending();
+    controls();
+  },1000);
+}
+$('form').onsubmit=async e=>{
+  e.preventDefault();
+  let text=$('input').value.trim(),fid;
+  if($('send').disabled||text.length>1500)return;
+  if(chosen){
+    const f=chosen;uploading=true;$('clearFile').hidden=true;controls();
+    try{
+      fid=await transfer.upload(f);
+      if(ended)return;
+      showFile(f,'已发送');chosen=null;$('progress').textContent='';
+      if(!text&&!readable(f.name))return;
+      if(!text)text='请概括我发送的附件内容。';
+    }catch(err){$('progress').textContent=err.message;$('clearFile').hidden=false;return}
+    finally{uploading=false;controls()}
+  }
+  $('input').value='';$('input').style.height='';
+  addMessage('user',text);
+  pending={mid:hex(random(16)),text,persistent,fid,update:addMessage('assistant','正在等待回复…')};
+  persistent=false;
+  status('已发送','live');sendPending();controls();
+};
+$('input').oninput=()=>{const el=$('input');el.style.height='auto';el.style.height=Math.min(el.scrollHeight,140)+'px';controls()};
+$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&matchMedia('(pointer:fine)').matches){e.preventDefault();$('form').requestSubmit()}};
+window.addEventListener('pagehide',()=>{client?.close()});
+init().catch(()=>finish('连接失败，请使用支持加密的新版浏览器'));
+</script></body></html>
