@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-xerOxY3KyLAapF9TEJ3eKfK6QUlvpjV+M7sT3TURZrs='; style-src 'sha256-KGBJnTH4/qarsgWHFT0DI7dWP1slhI6hvJiPwE+BH5Q='; img-src blob:; media-src blob:; connect-src wss://broker.emqx.io:8084; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-uFLePQgKlcRhaaZhZJUDaWBjG3Xz/tG9xLFJfW6DprY='; style-src 'sha256-2iwlTO3lVNDd4KeRLcLbpMjX1xK69V3R1kahTXY7njw='; img-src blob:; media-src blob:; connect-src wss://broker.emqx.io:8084; base-uri 'none'; form-action 'none'">
 <title>临时对话</title><style>*{box-sizing:border-box}
 [hidden]{display:none!important}
 :root{font-family:"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;font-size:15px;line-height:1.65;color:#1b312c;background:#f5f7f4;--green:#164c40;--muted:#65756f;--soft:#e7f2eb}
@@ -27,8 +27,10 @@ aside{padding:clamp(24px,3.2vw,42px);display:flex;flex-direction:column}
 .eyebrow{color:#29705c;font-weight:600;letter-spacing:1px}
 .model{font-size:14px;font-weight:600;color:#265b4c;margin:0 0 8px}
 .modes{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;padding:0 4px 10px;color:var(--muted)}
-#mode{padding:7px 12px;font-size:13px;color:var(--green)}
-#mode[aria-pressed=true]{color:white;background:var(--green)}
+#mode,#draw{padding:7px 12px;font-size:13px;color:var(--green)}
+#mode[aria-pressed=true],#draw[aria-pressed=true]{color:white;background:var(--green)}
+.modes{flex-wrap:wrap;gap:6px}
+@media(max-width:420px){.modes span{display:none}}
 label{font-size:14px;font-weight:600;display:block;margin:26px 0 9px}
 button,input,textarea{font:inherit;color:inherit}
 input{padding:12px;background:#f4f7f4;display:block;width:100%;border:none;border-radius:11px;font-size:14px}
@@ -110,7 +112,7 @@ aside footer{padding-top:20px}
 </div>
 <div id="messages" aria-live="polite"></div>
 </div>
-<div class="modes"><span>GPT-6.3 Astra</span><button id="mode" type="button" aria-pressed="false" disabled>持续模式 · 1 次</button></div>
+<div class="modes"><span>GPT-6.3 Astra</span><button id="draw" type="button" aria-pressed="false" disabled>生成图片</button><button id="mode" type="button" aria-pressed="false" disabled>持续模式 · 1 次</button></div>
 <div class="filebar"><small id="progress" aria-live="polite"></small><button type="button" id="clearFile" hidden>移除</button></div>
 <form id="form"><input type="file" id="file" hidden><button type="button" id="pick" aria-label="添加图片或文件，最大 8 MB" title="图片或文件，最大 8 MB" disabled>＋</button><textarea rows="1" placeholder="等待连接…" maxlength="1500" aria-label="消息" id="input" disabled></textarea>
 <button aria-label="发送" id="send" disabled><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button></form>
@@ -346,9 +348,15 @@ document.addEventListener('dragover',e=>e.preventDefault());
 document.addEventListener('drop',e=>{e.preventDefault();selectFile(e.dataTransfer.files[0])});
 let client,expires,remaining=0,online=false,paired=false,ended=false,pending=null,last=0,lastPing=0,busy=false,available=false,persistent=false;
 $('mode').onclick=()=>{persistent=!persistent;controls()};
+let draw=false;
+$('draw').onclick=()=>{draw=!draw;controls();$('input').focus()};
 function controls(){
   const allowed=online&&paired&&!pending&&!busy&&remaining>0&&!ended&&!uploading;
   $('pick').disabled=!allowed;
+  $('draw').disabled=!allowed;
+  $('draw').setAttribute('aria-pressed',String(draw));
+  $('draw').textContent=pending?.drawing?'生图中…':draw?'✓ 本条生图':'生成图片';
+  if(allowed)$('input').placeholder=draw?'描述想要的画面、比例和风格…':'输入消息…';
   $('input').disabled=!allowed;$('send').disabled=!allowed||!($('input').value.trim()||chosen);
   if(!available)persistent=false;
   $('mode').disabled=!available||!allowed;
@@ -376,8 +384,8 @@ function incoming(m){
   if(pending&&pending.mid===m.mid&&typeof m.answer==='string'){
     pending.update(m.answer,true);pending=null;
   }
-  status(busy||pending?'Codex 正在回复':remaining?'已连接':'次数已用完',remaining||busy?'live':'');
-  $('placeholder').textContent='点 ＋ 发送图片、视频或文件，单个最大 8 MB。';
+  status(pending?.drawing?'正在生成图片':busy||pending?'Codex 正在回复':remaining?'已连接':'次数已用完',remaining||busy?'live':'');
+  $('placeholder').textContent='点击「生成图片」后描述画面。点击 ＋ 可上传附件，单个最大 8 MB。';
   $('input').placeholder=busy||pending?'正在等待回复…':remaining?'输入消息…':'次数已用完';
   controls();
 }
@@ -428,6 +436,8 @@ $('form').onsubmit=async e=>{
   e.preventDefault();
   let text=$('input').value.trim(),fid;
   if($('send').disabled||text.length>1500)return;
+  if(draw&&!text){$('progress').textContent='请填写图片描述或修改要求。';return}
+  if(draw&&!/^[/／]生图/u.test(text)&&text.length>1496){$('progress').textContent='生图描述最多 1496 个字符。';return}
   if(chosen){
     const f=chosen;uploading=true;$('clearFile').hidden=true;controls();
     try{
@@ -441,8 +451,10 @@ $('form').onsubmit=async e=>{
   }
   $('input').value='';$('input').style.height='';
   addMessage('user',text);
-  pending={mid:hex(random(16)),text,persistent,fid,update:addMessage('assistant','正在等待回复…')};
-  persistent=false;
+  if(draw&&!/^[/／]生图/u.test(text))text='/生图 '+text;
+  const drawing=/^[/／]生图/u.test(text);
+  pending={mid:hex(random(16)),text,persistent,fid,drawing,update:addMessage('assistant',drawing?'正在生成图片，请保持页面打开…':'正在等待回复…')};
+  persistent=false;draw=false;
   status('已发送','live');sendPending();controls();
 };
 $('input').oninput=()=>{const el=$('input');el.style.height='auto';el.style.height=Math.min(el.scrollHeight,140)+'px';controls()};
