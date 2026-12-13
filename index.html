@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-uFLePQgKlcRhaaZhZJUDaWBjG3Xz/tG9xLFJfW6DprY='; style-src 'sha256-2iwlTO3lVNDd4KeRLcLbpMjX1xK69V3R1kahTXY7njw='; img-src blob:; media-src blob:; connect-src wss://broker.emqx.io:8084; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-aoyg2tPMzjV5KOyXWcB8CVBc8kbM5v/b4m9XiUNjoQE='; style-src 'sha256-2iwlTO3lVNDd4KeRLcLbpMjX1xK69V3R1kahTXY7njw='; img-src blob:; media-src blob:; connect-src wss://broker.emqx.io:8084; base-uri 'none'; form-action 'none'">
 <title>临时对话</title><style>*{box-sizing:border-box}
 [hidden]{display:none!important}
 :root{font-family:"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;font-size:15px;line-height:1.65;color:#1b312c;background:#f5f7f4;--green:#164c40;--muted:#65756f;--soft:#e7f2eb}
@@ -100,7 +100,7 @@ aside footer{padding-top:20px}
 <body class="guest">
 <header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#164c40"/><g stroke="#effbe2" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 11 5 5-5 5m8 0h7"/><path d="M20 7v6m-3-3h6" stroke="#c6ef92"/></g></svg>临时对话</div><span id="status">正在连接</span></header>
 <main class="chat">
-<div class="meta"><span id="count">单人会话</span><span id="timer"></span></div>
+<div class="meta"><span id="count">单人会话</span><span id="timer"></span><button type="button" id="retry" hidden>重新连接</button></div>
 <div class="scroll" id="scroll">
 <div id="empty"><svg width="60" height="60" viewBox="0 0 60 60" fill="none" aria-hidden="true"><rect x="4" y="4" width="52" height="52" rx="19" fill="#dceee5" transform="rotate(-8 30 30)"/><path d="M19 19h22a4 4 0 014 4v13a4 4 0 01-4 4H28l-8 5v-5h-1a4 4 0 01-4-4V23a4 4 0 014-4Z" fill="#fff" stroke="#245a4d" stroke-width="2.3"/><path d="M23 27h14m-14 6h8" stroke="#245a4d" stroke-linecap="round" stroke-width="2.3"/></svg><h1>和 Codex 聊一聊</h1><p id="placeholder">正在验证你的邀请。</p></div>
 <div id="entry" hidden>
@@ -133,21 +133,34 @@ function packet(head,...parts){
   return cat(h,data);
 }
 function broker(topic,incoming,online){
-  let running=true,ws,retry,pulse,deadline,ready=false;
+  let running=true,ws,retry,pulse,deadline,ready=false,lastResponse=0;
+  function disconnect(s,ms=1500){
+    if(s!==ws)return;
+    ws=null;ready=false;clearTimeout(deadline);clearTimeout(retry);clearInterval(pulse);
+    if(s){s.onclose=s.onmessage=s.onopen=null;try{s.close()}catch{}}
+    if(running){online(false);retry=setTimeout(connect,ms)}
+  }
+  function reconnect(){if(running)disconnect(ws,100)}
   function connect(){
+    if(!running||ws)return;
     const s=ws=new WebSocket('wss://broker.emqx.io:8084/mqtt','mqtt');
     s.binaryType='arraybuffer';
-    deadline=setTimeout(()=>s.close(),14000);
+    deadline=setTimeout(()=>disconnect(s),14000);
     s.onopen=()=>s.send(packet(16,field('MQTT'),[4,2,0,45],field('pc'+hex(random(10)))));
     s.onmessage=e=>{
       const b=new Uint8Array(e.data);
-      if(!running||b.length>48000)return;
+      if(!running||s!==ws||b.length>48000)return;
+      lastResponse=Date.now();
       if(b[0]===32){
         if(b[3]!==0)return s.close();
         s.send(packet(130,[0,1],field(topic),[0]));
       }else if(b[0]===144&&b[4]===0&&!ready){
         clearTimeout(deadline);ready=true;
-        pulse=setInterval(()=>{if(s.readyState===1)s.send(packet(192))},18000);
+        pulse=setInterval(()=>{
+          if(s!==ws)return;
+          if(s.readyState!==1||Date.now()-lastResponse>26000)return disconnect(s);
+          s.send(packet(192));
+        },10000);
         online(true);
       }else if(b[0]===48&&ready){
         let at=1;while(at<5&&(b[at++]&128)){}
@@ -155,21 +168,64 @@ function broker(topic,incoming,online){
         if(dec.decode(b.subarray(at,at+size))===topic)incoming(b.slice(at+size));
       }
     };
-    s.onclose=()=>{
-      ready=false;clearInterval(pulse);clearTimeout(deadline);
-      if(running){online(false);retry=setTimeout(connect,3500)}
-    };
+    s.onclose=()=>disconnect(s);
+    s.onerror=()=>disconnect(s);
   }
+  function wake(){if(!document.hidden&&(!ready||Date.now()-lastResponse>18000))reconnect()}
+  window.addEventListener('online',reconnect);
+  document.addEventListener('visibilitychange',wake);
   connect();
   return {
+    reconnect,
     send(to,data){if(!ready||ws.readyState!==1)return false;ws.send(packet(48,field(to),data));return true},
-    close(){running=false;clearTimeout(retry);clearTimeout(deadline);clearInterval(pulse);ws.close()}
+    close(){running=false;window.removeEventListener('online',reconnect);document.removeEventListener('visibilitychange',wake);disconnect(ws)}
   };
 }
 const ec={name:'ECDH',namedCurve:'P-256'},sub=crypto.subtle;
 const keypair=()=>sub.generateKey(ec,true,['deriveBits']);
 const pub=async key=>b64(new Uint8Array(await sub.exportKey('raw',key.publicKey)));
 const aes=bits=>sub.importKey('raw',bits,'AES-GCM',false,['encrypt','decrypt']);
+// Restore only with the same invitation. No invitation, plaintext private key,
+// chat messages or attachments are written to browser storage.
+async function guestKeys(cap,peer,expires){
+  const name='chat-resume-'+hex(new Uint8Array(await sub.digest('SHA-256',cap)));
+  const wrappingKey=await aes(await sub.digest('SHA-256',cat(utf('resume-v1'),cap)));
+  const params=iv=>({name:'AES-GCM',iv,additionalData:utf(peer+'.'+expires)});
+  let store,release;
+  try{
+    store=localStorage;
+    for(const id of Object.keys(store))if(id.startsWith('chat-resume-')&&Number(store.getItem(id).split('.')[0])<=Date.now())store.removeItem(id);
+  }catch{store=null}
+  if(store&&navigator.locks){
+    const free=await new Promise(resolve=>{
+      navigator.locks.request(name,{ifAvailable:true},lock=>{
+        if(!lock){resolve(false);return}
+        return new Promise(done=>{release=done;resolve(true)});
+      }).catch(()=>resolve(true));
+    });
+    if(!free)return null;
+  }
+  let pair;
+  try{
+    const entry=store?.getItem(name);
+    if(entry){
+      const [,iv,data]=entry.split('.');
+      const raw=await sub.decrypt(params(bytes(iv)),wrappingKey,bytes(data));
+      const jwk=JSON.parse(dec.decode(raw));
+      pair={privateKey:await sub.importKey('jwk',jwk,ec,false,['deriveBits']),
+        publicKey:await sub.importKey('jwk',{kty:'EC',crv:'P-256',x:jwk.x,y:jwk.y},ec,true,[])};
+    }
+  }catch{}
+  if(!pair){
+    pair=await keypair();
+    try{
+      const iv=random(12);
+      const data=await sub.encrypt(params(iv),wrappingKey,utf(JSON.stringify(await sub.exportKey('jwk',pair.privateKey))));
+      store?.setItem(name,[expires,b64(iv),b64(new Uint8Array(data))].join('.'));
+    }catch{}
+  }
+  return {pair,release(){release?.()},clear(){release?.();try{store?.removeItem(name)}catch{}}};
+}
 async function session(pair,remote,cap){
   const key=await sub.importKey('raw',bytes(remote),ec,false,[]);
   const bits=await sub.deriveBits({name:'ECDH',public:key},pair.privateKey,256);
@@ -185,16 +241,19 @@ async function channel({host,cap,pair,peer,onData,onStatus}){
     queued++;
     queue=queue.then(async()=>{
       const hello=data[0]===1;
-      if(hello&&!host)return;
       const k=hello?join:key;if(!k)return;
       const clear=await sub.decrypt({name:'AES-GCM',iv:data.slice(1,13),additionalData:utf(input)},k,data.slice(13));
       const msg=JSON.parse(dec.decode(clear));
       if(closed||!msg||typeof msg!=='object')return;
       if(hello){
+        if(!host){
+          if(msg.kind==='occupied'&&msg.recipient===own&&!closed)onData(msg);
+          return;
+        }
         if(msg.kind!=='join'||typeof msg.pub!=='string'||msg.pub.length!==87)return;
-        if(guest&&guest!==msg.pub)return;
+        if(guest&&guest!==msg.pub){send({kind:'occupied',recipient:msg.pub},true);return}
         if(!guest){key=await session(pair,msg.pub,cap);guest=msg.pub}
-      }else if(msg.kind==='join')return;
+      }else if(msg.kind==='join'||msg.kind==='occupied')return;
       if(!closed)onData(msg);
     }).catch(()=>{}).finally(()=>queued--);
   },onStatus);
@@ -204,7 +263,7 @@ async function channel({host,cap,pair,peer,onData,onStatus}){
     const data=await sub.encrypt({name:'AES-GCM',iv,additionalData:utf(output)},k,utf(JSON.stringify(obj)));
     return !closed&&link.send(output,cat([hello?1:0],iv,new Uint8Array(data)));
   }
-  return {send,join:()=>send({kind:'join',pub:own},true),close(){closed=true;link.close()}};
+  return {send,join:()=>send({kind:'join',pub:own},true),reconnect:link.reconnect,close(){closed=true;link.close()}};
 }
 const $=id=>document.getElementById(id);
 function status(label,state=''){
@@ -329,6 +388,8 @@ function fileTransfer(link,onFile,progress){
 }
 
 
+let identity,retryAt=0,connected=false;
+$('retry').onclick=()=>{if(!ended&&client){retryAt=Date.now();client.reconnect();status('正在重连')}};
 
 let transfer,chosen=null,uploading=false;
 function selectFile(file){
@@ -366,6 +427,7 @@ function controls(){
   $('timer').textContent=expires&&!ended?clock(expires):'';
 }
 function finish(reason){
+  identity?.clear();$('retry').hidden=true;
   ended=true;transfer?.close();client?.close();controls();status(reason,'bad');$('timer').textContent='';
   $('placeholder').textContent=reason;$('input').placeholder=reason;
   if(pending)pending.update('会话已中断');
@@ -377,10 +439,16 @@ function sendPending(){
 }
 function incoming(m){
   if(ended)return;
+  if(m.kind==='occupied'&&!paired){
+    finish('邀请已绑定其他浏览器。请回原浏览器，或使用新邀请。');
+    return;
+  }
+  if(m.kind==='chunk'||m.kind==='ack')last=Date.now();
   if(transfer?.receive(m))return;
   if(m.kind==='end')return finish('电脑端已结束会话');
   if(m.kind!=='state'||m.expires!==expires)return;
   paired=true;online=true;last=Date.now();remaining=m.left;busy=m.busy;available=m.available===true;
+  $('retry').hidden=true;
   if(pending&&pending.mid===m.mid&&typeof m.answer==='string'){
     pending.update(m.answer,true);pending=null;
   }
@@ -409,10 +477,12 @@ async function init(manual){
   if(!crypto.subtle)return requestInvite('请解压文件并使用新版 Edge 或 Chrome 打开。');
   $('entry').hidden=true;$('empty').hidden=false;status('正在连接');
   expires=Number(end);
-  const pair=await keypair();
+  identity=await guestKeys(bytes(cap),peer,expires);
+  if(!identity)return finish('此邀请已在其他标签页打开。请回原窗口，或关闭原窗口后重新加入。');
+  const pair=identity.pair;
   client=await channel({host:false,cap:bytes(cap),peer,pair,onData:incoming,onStatus:yes=>{
-    online=yes;controls();
-    if(!yes)return status('网络中断，正在重连');
+    connected=yes;online=false;controls();
+    if(!yes){$('retry').hidden=false;return status('网络中断，正在重连')}
     status('正在确认邀请');lastPing=Date.now();client.join();
   }});
   transfer=fileTransfer(client,file=>showFile(file,'电脑端回传'),label=>$('progress').textContent=label);
@@ -421,9 +491,12 @@ async function init(manual){
     if(ended)return clearInterval(timer);
     const now=Date.now();
     if(now>=expires)return finish('会话已过期');
-    if(!paired&&now-started>35000)return finish(online?'电脑端未响应，邀请可能已使用或电脑离线':'未连上消息服务，请换网络后重新打开');
-    if(paired&&now-last>36000){online=false;status('电脑端未响应，正在重连')}
-    if(paired&&now-last>130000)return finish('电脑端连接已中断');
+    if(now-(paired?last:started)>25000){
+      online=false;$('retry').hidden=false;
+      const reason=connected?'等待电脑端响应，正在重连':'消息服务未连接，正在重试';
+      status(reason);$('placeholder').textContent=reason+'。请保持页面打开。';
+      if(now-retryAt>26000){retryAt=now;client.reconnect()}
+    }
     if(now-lastPing>(paired?10000:3500)){
       lastPing=now;
       if(!paired)client.join();else client.send({kind:'ping'});
@@ -459,6 +532,7 @@ $('form').onsubmit=async e=>{
 };
 $('input').oninput=()=>{const el=$('input');el.style.height='auto';el.style.height=Math.min(el.scrollHeight,140)+'px';controls()};
 $('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&matchMedia('(pointer:fine)').matches){e.preventDefault();$('form').requestSubmit()}};
-window.addEventListener('pagehide',()=>{client?.close()});
+window.addEventListener('pagehide',()=>{identity?.release();client?.close()});
+window.addEventListener('pageshow',e=>{if(e.persisted&&!ended)location.reload()});
 init().catch(()=>finish('连接失败，请使用支持加密的新版浏览器'));
 </script></body></html>
