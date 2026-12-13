@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lk/XAiuMWO69XoN+Jtr5uAZZy0PIcT+UoNI8IdZn4Yg='; style-src 'sha256-2iwlTO3lVNDd4KeRLcLbpMjX1xK69V3R1kahTXY7njw='; img-src blob:; media-src blob:; connect-src wss://broker.emqx.io:8084; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kaTms0GpLT1uqtDnVKTguV/S28maNBF1sF0JaF8YRV4='; style-src 'sha256-2iwlTO3lVNDd4KeRLcLbpMjX1xK69V3R1kahTXY7njw='; img-src blob:; media-src blob:; connect-src wss://broker.emqx.io:8084; base-uri 'none'; form-action 'none'">
 <title>临时对话</title><style>*{box-sizing:border-box}
 [hidden]{display:none!important}
 :root{font-family:"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;font-size:15px;line-height:1.65;color:#1b312c;background:#f5f7f4;--green:#164c40;--muted:#65756f;--soft:#e7f2eb}
@@ -454,15 +454,17 @@ $('mode').onclick=()=>{persistent=!persistent;controls()};
 let draw=false;
 $('draw').onclick=()=>{draw=!draw;controls();$('input').focus()};
 function controls(){
-  const allowed=online&&paired&&!pending&&!busy&&remaining>0&&!ended&&!uploading;
-  $('pick').disabled=!allowed;
-  $('draw').disabled=!allowed;
+  const canType=paired&&!ended&&!uploading;
+  const pickup=/^[/／]\s*取[图文]$/.test($('input').value.trim())&&!draw&&!chosen;
+  const allowed=canType&&online&&!pending&&!busy;
+  $('pick').disabled=!allowed||!remaining;
+  $('draw').disabled=!allowed||!remaining;
   $('draw').setAttribute('aria-pressed',String(draw));
   $('draw').textContent=pending?.drawing?'生图中…':draw?'✓ 本条生图':'生成图片';
-  if(allowed)$('input').placeholder=draw?'描述想要的画面、比例和风格…':'输入消息…';
-  $('input').disabled=!allowed;$('send').disabled=!allowed||!($('input').value.trim()||chosen);
+  if(canType)$('input').placeholder=!online?'正在重连，可先输入…':busy||pending?'正在回复，可先输入下一条…':!remaining?'次数已用完，可发送 /取图 或 /取文':draw?'描述想要的画面、比例和风格…':'输入消息…';
+  $('input').disabled=!canType;$('send').disabled=!allowed||(!remaining&&!pickup)||!($('input').value.trim()||chosen);
   if(!available)persistent=false;
-  $('mode').disabled=!available||!allowed;
+  $('mode').disabled=!available||!allowed||!remaining;
   $('mode').setAttribute('aria-pressed',String(persistent));
   $('mode').textContent=pending?.persistent?'持续模式处理中…':persistent?'✓ 本条使用持续模式':paired&&!available?'持续模式已用完':'持续模式 · 1 次';
   $('count').textContent=paired?'剩余 '+remaining+' 次':'单人会话';
@@ -482,6 +484,7 @@ function sendPending(){
 }
 function incoming(m){
   if(ended)return;
+  if(m.kind==='notice'&&paired&&typeof m.text==='string'){$('progress').textContent=m.text;return}
   if(m.kind==='occupied'&&!paired){
     finish('邀请已绑定其他浏览器。请回原浏览器，或使用新邀请。');
     return;
