@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Chue+rX/28Ry10ZFmcTPDKz3RwdNph+JvIgYkXr5LCQ='; style-src 'sha256-sEWssk5C9RMmNJ6/56ovfbBD/RIBybEJKkqUH+WR6uw='; img-src blob:; media-src blob:; connect-src wss://broker.emqx.io:8084; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-xerOxY3KyLAapF9TEJ3eKfK6QUlvpjV+M7sT3TURZrs='; style-src 'sha256-KGBJnTH4/qarsgWHFT0DI7dWP1slhI6hvJiPwE+BH5Q='; img-src blob:; media-src blob:; connect-src wss://broker.emqx.io:8084; base-uri 'none'; form-action 'none'">
 <title>临时对话</title><style>*{box-sizing:border-box}
 [hidden]{display:none!important}
 :root{font-family:"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;font-size:15px;line-height:1.65;color:#1b312c;background:#f5f7f4;--green:#164c40;--muted:#65756f;--soft:#e7f2eb}
@@ -52,6 +52,10 @@ aside footer{margin-top:auto;padding-top:32px}
 #empty{display:flex;height:100%;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 #empty svg{margin-bottom:14px;flex:none}
 #empty p{margin:0}
+#entry{max-width:380px;margin:clamp(12px,12vh,135px) auto 0;padding:24px;border-radius:22px;background:white}
+#invitation{margin:18px 0 4px;font-size:16px}
+#problem{color:#9c4531}
+#entry .primary{margin-bottom:0}
 article{margin:0 0 26px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;line-height:1.78}
 article b{display:block;color:var(--green);font-size:13px;margin-bottom:5px}
 .user{text-align:right}
@@ -97,6 +101,13 @@ aside footer{padding-top:20px}
 <div class="meta"><span id="count">单人会话</span><span id="timer"></span></div>
 <div class="scroll" id="scroll">
 <div id="empty"><svg width="60" height="60" viewBox="0 0 60 60" fill="none" aria-hidden="true"><rect x="4" y="4" width="52" height="52" rx="19" fill="#dceee5" transform="rotate(-8 30 30)"/><path d="M19 19h22a4 4 0 014 4v13a4 4 0 01-4 4H28l-8 5v-5h-1a4 4 0 01-4-4V23a4 4 0 014-4Z" fill="#fff" stroke="#245a4d" stroke-width="2.3"/><path d="M23 27h14m-14 6h8" stroke="#245a4d" stroke-linecap="round" stroke-width="2.3"/></svg><h1>和 Codex 聊一聊</h1><p id="placeholder">正在验证你的邀请。</p></div>
+<div id="entry" hidden>
+<h1>加入临时对话</h1>
+<p>粘贴对方发来的整条邀请链接或邀请码，包含 # 后的全部字符。</p>
+<input type="password" autocomplete="off" spellcheck="false" id="invitation" maxlength="600" placeholder="粘贴邀请链接或邀请码" aria-label="邀请链接或邀请码">
+<small id="problem" role="alert"></small>
+<button type="button" class="primary" id="join">加入对话</button>
+</div>
 <div id="messages" aria-live="polite"></div>
 </div>
 <div class="modes"><span>GPT-6.3 Astra</span><button id="mode" type="button" aria-pressed="false" disabled>持续模式 · 1 次</button></div>
@@ -370,14 +381,26 @@ function incoming(m){
   $('input').placeholder=busy||pending?'正在等待回复…':remaining?'输入消息…':'次数已用完';
   controls();
 }
-async function init(){
+function requestInvite(reason=''){
+  status('等待邀请');$('empty').hidden=true;$('entry').hidden=false;
+  $('problem').textContent=reason;
+  $('join').onclick=()=>{
+    const text=$('invitation').value.replace(/\s/g,'').split('#').pop();
+    $('invitation').value='';
+    init(text).catch(()=>finish('连接失败，请用新版浏览器打开'));
+  };
+  $('invitation').onkeydown=e=>{if(e.key==='Enter')$('join').click()};
+}
+async function init(manual){
   controls();
-  const hash=location.hash.slice(1)||document.querySelector('meta[name=invite]')?.content||'';
+  const hash=manual??(location.hash.slice(1)||document.querySelector('meta[name=invite]')?.content||'');
   if(location.hash)history.replaceState(null,'',location.pathname);
-  const [cap,peer,end]=hash.split('.');
-  if(!/^[\w-]{43}$/.test(cap)||!/^[\w-]{87}$/.test(peer)||!/^\d{13}$/.test(end))return finish('请通过完整的临时邀请链接进入');
+  const [cap,peer,end,extra]=hash.split('.');
+  if(extra!==undefined||!/^[\w-]{43}$/.test(cap)||!/^[\w-]{87}$/.test(peer)||!/^\d{13}$/.test(end))return requestInvite(hash||manual!==undefined?'邀请不完整，请重新复制。':'');
+  if(Number(end)<=Date.now())return requestInvite('邀请已过期，请粘贴新的邀请。');
+  if(!crypto.subtle)return requestInvite('请解压文件并使用新版 Edge 或 Chrome 打开。');
+  $('entry').hidden=true;$('empty').hidden=false;status('正在连接');
   expires=Number(end);
-  if(expires<=Date.now())return finish('邀请已过期');
   const pair=await keypair();
   client=await channel({host:false,cap:bytes(cap),peer,pair,onData:incoming,onStatus:yes=>{
     online=yes;controls();
@@ -390,7 +413,7 @@ async function init(){
     if(ended)return clearInterval(timer);
     const now=Date.now();
     if(now>=expires)return finish('会话已过期');
-    if(!paired&&now-started>35000)return finish('未能加入，邀请可能已使用或电脑离线');
+    if(!paired&&now-started>35000)return finish(online?'电脑端未响应，邀请可能已使用或电脑离线':'未连上消息服务，请换网络后重新打开');
     if(paired&&now-last>36000){online=false;status('电脑端未响应，正在重连')}
     if(paired&&now-last>130000)return finish('电脑端连接已中断');
     if(now-lastPing>(paired?10000:3500)){
